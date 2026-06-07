@@ -1,0 +1,381 @@
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Traffic Racer: Highway Nitro</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Google Fonts (Inter) -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800;900&display=swap" rel="stylesheet">
+  
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      user-select: none;
+      background-color: #050508;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    /* Pulse & high speed screen vibration animations */
+    @keyframes screenVibe {
+      0%, 100% { transform: translate(0, 0); }
+      20% { transform: translate(-2px, 2px); }
+      40% { transform: translate(2px, -2px); }
+      60% { transform: translate(-1px, -1px); }
+      80% { transform: translate(2px, 1px); }
+    }
+    .nitro-shake {
+      animation: screenVibe 0.15s linear infinite;
+    }
+
+    @keyframes floatBonus {
+      0% { transform: translateY(0) scale(1); opacity: 1; }
+      100% { transform: translateY(-50px) scale(1.2); opacity: 0; }
+    }
+    .close-call-float {
+      animation: floatBonus 0.8s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+    }
+
+    /* Glowing borders */
+    .glow-purple {
+      box-shadow: 0 0 15px rgba(139, 92, 246, 0.4);
+    }
+    .glow-yellow {
+      box-shadow: 0 0 15px rgba(234, 179, 8, 0.4);
+    }
+  </style>
+</head>
+<body class="text-slate-100 min-h-screen flex flex-col justify-between">
+
+  <!-- ========================================== -->
+  <!-- AUDIO SYNTHESIZER MODULE                   -->
+  <!-- ========================================== -->
+  <script>
+    class SoundEngine {
+      constructor() {
+        this.ctx = null;
+        this.muted = false;
+        this.engineOsc = null;
+        this.engineGain = null;
+      }
+      init() {
+        if (!this.ctx) {
+          this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+          this.startEngineHum();
+        }
+      }
+      playTone(freq, type, duration, volume = 0.12, delay = 0) {
+        if (this.muted) return;
+        this.init();
+        setTimeout(() => {
+          try {
+            const osc = this.ctx.createOscillator();
+            const gainNode = this.ctx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+            gainNode.gain.setValueAtTime(volume, this.ctx.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + duration);
+            osc.connect(gainNode);
+            gainNode.connect(this.ctx.destination);
+            osc.start();
+            osc.stop(this.ctx.currentTime + duration);
+          } catch (e) {
+            console.warn("Audio Context blocked:", e);
+          }
+        }, delay * 1000);
+      }
+      startEngineHum() {
+        if (this.muted) return;
+        try {
+          this.engineOsc = this.ctx.createOscillator();
+          this.engineGain = this.ctx.createGain();
+          this.engineOsc.type = 'sawtooth';
+          this.engineOsc.frequency.setValueAtTime(60, this.ctx.currentTime);
+          this.engineGain.gain.setValueAtTime(0.02, this.ctx.currentTime);
+          this.engineOsc.connect(this.engineGain);
+          this.engineGain.connect(this.ctx.destination);
+          this.engineOsc.start();
+        } catch (e) {
+          console.warn("Could not start engine hum synth:", e);
+        }
+      }
+      updateEnginePitch(speedRatio) {
+        if (this.muted || !this.engineOsc) return;
+        try {
+          this.init();
+          // Scale pitch based on speeds (60Hz to 180Hz)
+          const targetFreq = 50 + (speedRatio * 150);
+          this.engineOsc.frequency.setTargetAtTime(targetFreq, this.ctx.currentTime, 0.1);
+          this.engineGain.gain.setTargetAtTime(0.01 + (speedRatio * 0.03), this.ctx.currentTime, 0.1);
+        } catch (e) {}
+      }
+      playBrake() {
+        this.playTone(800, 'sine', 0.15, 0.04);
+        this.playTone(850, 'sine', 0.15, 0.04, 0.03);
+      }
+      playCloseCall() {
+        this.playTone(300, 'triangle', 0.2, 0.15);
+        this.playTone(600, 'triangle', 0.25, 0.15, 0.06);
+      }
+      playCrash() {
+        this.playTone(100, 'sawtooth', 0.6, 0.3);
+        this.playTone(80, 'triangle', 0.8, 0.3, 0.1);
+      }
+      playCoin() {
+        this.playTone(987.77, 'sine', 0.1, 0.1); // B5
+        this.playTone(1318.51, 'sine', 0.2, 0.1, 0.05); // E6
+      }
+      playUnlock() {
+        this.playTone(523.25, 'sine', 0.15);
+        this.playTone(659.25, 'sine', 0.15, 0.1, 0.08);
+        this.playTone(783.99, 'sine', 0.3, 0.1, 0.16);
+      }
+    }
+    const audio = new SoundEngine();
+  </script>
+
+  <!-- ========================================== -->
+  <!-- MAIN NAVIGATION HEADER                     -->
+  <!-- ========================================== -->
+  <header class="bg-[#09090f]/90 border-b border-slate-900 sticky top-0 z-40 px-4 py-3 shadow-2xl backdrop-blur-md">
+    <div class="max-w-6xl mx-auto flex items-center justify-between gap-3">
+      
+      <!-- Logo and Slogan -->
+      <div onclick="navigateTo('menu')" class="flex items-center gap-2.5 cursor-pointer">
+        <div class="bg-gradient-to-tr from-amber-400 to-red-500 p-2.5 rounded-2xl text-slate-950 font-black shadow-lg shadow-amber-500/10">
+          <i class="fa-solid fa-gauge-high text-xl"></i>
+        </div>
+        <div>
+          <h1 class="text-xl font-black bg-gradient-to-r from-amber-400 to-orange-400 bg-clip-text text-transparent tracking-tight leading-none">Traffic Racer</h1>
+          <span class="text-[9px] text-amber-400 font-extrabold tracking-widest uppercase block mt-1">Highway Overdrive</span>
+        </div>
+      </div>
+
+      <!-- Live Headers (Coins & Lang Toggle) -->
+      <div class="flex items-center gap-3">
+        <!-- Interactive Interface Language Selector -->
+        <select id="lang-select" onchange="changeLanguage(this.value)" class="bg-slate-950 border border-slate-800 hover:border-amber-500 text-slate-200 text-xs font-bold rounded-full px-3 py-1.5 focus:outline-none transition-all cursor-pointer">
+          <option value="en">🇬🇧 English</option>
+          <option value="az">🇦🇿 Azərbaycan</option>
+        </select>
+
+        <!-- Coins Score Display -->
+        <div class="flex items-center gap-1.5 bg-slate-950 px-3 py-1.5 rounded-full border border-yellow-500/20 text-yellow-400 font-extrabold text-xs shadow-inner" title="Total Coins">
+          <i class="fa-solid fa-coins text-yellow-500 animate-pulse"></i>
+          <span id="header-coins">0</span>
+        </div>
+
+        <!-- Mute Button -->
+        <button onclick="toggleAudio()" id="audio-toggle-btn" class="p-2.5 hover:bg-slate-900 rounded-xl text-slate-400 hover:text-white transition-colors">
+          <i class="fa-solid fa-volume-high"></i>
+        </button>
+      </div>
+
+    </div>
+  </header>
+
+  <!-- ========================================== -->
+  <!-- MAIN CANVAS CONTROLLER SCREENS             -->
+  <!-- ========================================== -->
+  <main class="flex-1 max-w-6xl w-full mx-auto p-2 sm:p-4 flex flex-col justify-center relative overflow-hidden">
+
+    <!-- Screen overlay Toast alerts -->
+    <div id="game-toast" class="fixed top-24 left-1/2 transform -translate-x-1/2 bg-amber-500 border border-amber-400 text-slate-950 font-black px-6 py-3 rounded-full shadow-2xl z-50 transition-all duration-300 opacity-0 pointer-events-none flex items-center gap-2 text-xs">
+      <i class="fa-solid fa-circle-exclamation"></i>
+      <span id="toast-text">Initialising Engine...</span>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- 1. SCREEN: MAIN MENU & GARAGE AREA        -->
+    <!-- ========================================== -->
+    <div id="screen-menu" class="screen flex flex-col gap-6 float-up-anim max-w-5xl mx-auto w-full py-4 overflow-y-auto max-h-[82vh] pr-1">
+      <div class="text-center space-y-2">
+        <h2 id="menu-title" class="text-3xl md:text-5xl font-black bg-gradient-to-r from-white via-slate-100 to-amber-300 bg-clip-text text-transparent">Dodge & Dash: Highway Racer</h2>
+        <p id="menu-subtitle" class="text-slate-400 text-xs md:text-sm max-w-lg mx-auto">Overtake high-speed traffic, activate raw nitro boosts, and claim your place in the hall of fame.</p>
+      </div>
+
+      <!-- Core Split Layout: Garage Selection & "Power Soon" Leaderboards -->
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        
+        <!-- Left 2/3: Dynamic Car Garage Card -->
+        <div class="lg:col-span-2 bg-[#09090f]/80 border border-slate-900 rounded-3xl p-6 shadow-xl space-y-6">
+          <div class="flex items-center justify-between border-b border-slate-900 pb-3">
+            <h3 id="garage-title" class="text-base font-black text-amber-400 flex items-center gap-2">
+              <i class="fa-solid fa-car-rear"></i> My Garage
+            </h3>
+            <span class="text-xs text-slate-500"><span id="owned-cars-fraction">1</span>/4 Cars Unlocked</span>
+          </div>
+
+          <!-- Horizontal Carousel Car Cards -->
+          <div id="garage-container" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Dynamically populated via JS -->
+          </div>
+        </div>
+
+        <!-- Right 1/3: "Power Soon" Competitive Leaderboard -->
+        <div class="bg-[#09090f]/80 border border-slate-900 rounded-3xl p-6 shadow-xl flex flex-col justify-between gap-6">
+          <div class="space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-900 pb-3">
+              <div class="flex items-center gap-2">
+                <i class="fa-solid fa-trophy text-yellow-500"></i>
+                <span class="text-xs font-black text-slate-200">Global Leaderstats: <strong class="text-amber-400 uppercase">Power Soon</strong></span>
+              </div>
+              <span class="text-[9px] bg-amber-500/10 text-amber-400 px-2.5 py-1 rounded-full font-bold uppercase tracking-wider">Overdrive</span>
+            </div>
+
+            <!-- Scrollable Rank Board List -->
+            <div id="leaderboard-list" class="space-y-2.5 max-h-[220px] overflow-y-auto pr-1">
+              <!-- Dynamically populated via JS -->
+            </div>
+          </div>
+
+          <!-- Personal rating progress block based on (power soon) variable -->
+          <div class="bg-slate-950/80 p-4 rounded-2xl border border-slate-900 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 bg-amber-500/10 text-amber-400 rounded-xl flex items-center justify-center text-lg font-black border border-amber-500/20">⚡</div>
+              <div class="text-left">
+                <span id="label-status" class="text-[10px] text-slate-500 block font-bold uppercase leading-none">Rank Status</span>
+                <span class="text-xs font-black text-white uppercase tracking-widest mt-1 block">Power Soon</span>
+              </div>
+            </div>
+            <div class="text-right">
+              <span id="label-level" class="text-[9px] text-slate-500 block font-bold uppercase leading-none">Level Milestone</span>
+              <span id="player-lvl-hud" class="text-xs font-black text-yellow-400 mt-1 block">LVL 1 (0 XP)</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- 2. SCREEN: THE GAMEPLAY CRUCIBLE AREA      -->
+    <!-- ========================================== -->
+    <div id="screen-game" class="screen hidden w-full flex flex-col gap-4 float-up-anim">
+      
+      <!-- Combat Driving HUD Stats bar -->
+      <div class="grid grid-cols-3 md:grid-cols-5 gap-3 bg-[#09090f]/90 border border-slate-900 rounded-2xl p-3 shadow-xl">
+        <div class="text-center border-r border-slate-900 last:border-none py-1">
+          <span id="hud-score-label" class="text-[9px] text-slate-500 block font-bold uppercase">Overtake Score</span>
+          <span id="hud-score" class="font-black text-white text-base">0</span>
+        </div>
+        
+        <div class="text-center border-r border-slate-900 last:border-none py-1">
+          <span id="hud-speed-label" class="text-[9px] text-slate-500 block font-bold uppercase">Current Speed</span>
+          <span id="hud-speed" class="font-black text-amber-400 text-base">0 KM/H</span>
+        </div>
+
+        <div class="text-center border-r border-slate-900 last:border-none py-1">
+          <span id="hud-distance-label" class="text-[9px] text-slate-500 block font-bold uppercase">Distance Driven</span>
+          <span id="hud-distance" class="font-black text-cyan-400 text-base">0 m</span>
+        </div>
+
+        <div class="text-center border-r border-slate-900 last:border-none py-1 hidden md:block">
+          <span id="hud-coins-label" class="text-[9px] text-slate-500 block font-bold uppercase">Coins Collected</span>
+          <span id="hud-coins" class="font-black text-yellow-400 text-base">0</span>
+        </div>
+
+        <div class="text-center last:border-none py-1 hidden md:block">
+          <span id="hud-mult-label" class="text-[9px] text-slate-500 block font-bold uppercase">Combo Multiplier</span>
+          <span id="hud-multiplier" class="font-black text-purple-400 text-base">x1.0</span>
+        </div>
+      </div>
+
+      <!-- MAIN INTERACTIVE ACTIVE PLAY AREA -->
+      <div id="arena-container" class="relative w-full aspect-[4/3] max-h-[500px] bg-slate-950 border-2 border-slate-900 rounded-3xl shadow-2xl overflow-hidden">
+        <!-- Live HTML close-call banner displays on top -->
+        <div id="close-call-banner" class="absolute top-10 left-1/2 transform -translate-x-1/2 bg-purple-600 text-white font-black px-6 py-2.5 rounded-full text-xs shadow-2xl scale-0 transition-transform duration-200 z-30 flex items-center gap-1">
+          💥 <span id="banner-txt">CLOSE CALL! +50</span>
+        </div>
+
+        <!-- HTML Overlay triggers on startup to invite player action -->
+        <div id="startup-tap" onclick="startGameEngine()" class="absolute inset-0 bg-slate-950/80 backdrop-blur-sm flex flex-col items-center justify-center text-center p-6 z-30 cursor-pointer">
+          <div class="w-16 h-16 bg-amber-500/10 text-amber-400 rounded-full flex items-center justify-center text-2xl animate-bounce mb-3 border border-amber-500/20">
+            <i class="fa-solid fa-play"></i>
+          </div>
+          <h4 id="tap-to-start-title" class="text-lg font-black text-white">Tap to Accelerate Engine</h4>
+          <p id="tap-to-start-subtitle" class="text-xs text-slate-400 mt-1 max-w-xs">Avoid target traffic. Drive close calls to gain massive score multipliers!</p>
+        </div>
+
+        <!-- Game canvas -->
+        <canvas id="game-canvas" class="w-full h-full block"></canvas>
+
+        <!-- Overlay Split Steering Mobile Pads (Extremely Responsive!) -->
+        <div class="absolute inset-x-0 bottom-0 top-1/2 flex z-20">
+          <div id="touch-left-pad" class="w-1/2 h-full cursor-pointer flex items-end p-4 active:bg-white/5 select-none touch-none">
+            <div class="w-14 h-14 bg-slate-900/60 backdrop-blur border border-slate-800 rounded-full flex items-center justify-center text-white/50 text-xl font-bold"><i class="fa-solid fa-chevron-left"></i></div>
+          </div>
+          <div id="touch-right-pad" class="w-1/2 h-full cursor-pointer flex items-end justify-end p-4 active:bg-white/5 select-none touch-none">
+            <div class="w-14 h-14 bg-slate-900/60 backdrop-blur border border-slate-800 rounded-full flex items-center justify-center text-white/50 text-xl font-bold"><i class="fa-solid fa-chevron-right"></i></div>
+          </div>
+        </div>
+
+        <!-- On-Screen Brake overlay button (For mobile deceleration/tactics) -->
+        <div class="absolute top-1/2 right-4 transform -translate-y-1/2 z-20 flex flex-col gap-3">
+          <button id="touch-brake-btn" class="w-14 h-14 bg-red-600/25 active:bg-red-600/70 border border-red-500/40 rounded-2xl flex items-center justify-center text-white font-extrabold select-none text-xs"><i class="fa-solid fa-stop text-lg"></i></button>
+          <button id="touch-nitro-btn" class="w-14 h-14 bg-blue-600/25 active:bg-blue-600/70 border border-blue-500/40 rounded-2xl flex items-center justify-center text-white font-extrabold select-none text-xs"><i class="fa-solid fa-bolt text-lg"></i></button>
+        </div>
+      </div>
+
+      <!-- Quick Guidance/Back HUD -->
+      <div class="flex items-center justify-between text-xs text-slate-400 px-2">
+        <span id="help-controls">Desktop: Steering with A/D or Arrow Keys. Spacebar for Nitro, S for Brake.</span>
+        <button onclick="quitGameplay()" class="text-red-400 hover:text-red-300 font-bold flex items-center gap-1.5 transition-colors">
+          <i class="fa-solid fa-door-open"></i> <span id="btn-quit">Quit Session</span>
+        </button>
+      </div>
+
+    </div>
+
+    <!-- ========================================== -->
+    <!-- 3. SCREEN: GAME OVER PANEL                 -->
+    <!-- ========================================== -->
+    <div id="screen-gameover" class="screen hidden max-w-md mx-auto bg-[#09090f]/90 border border-slate-900 rounded-3xl p-8 text-center shadow-2xl space-y-6 float-up-anim">
+      <div class="flex justify-center">
+        <div class="w-24 h-24 bg-red-500/10 rounded-full flex items-center justify-center text-4xl border border-red-500/20">🚗💥</div>
+      </div>
+
+      <div class="space-y-1">
+        <span id="go-tag" class="text-xs font-bold text-red-500 uppercase tracking-widest block">Crash Impact!</span>
+        <h3 id="go-title" class="text-2xl font-black text-white">Car Wreckage</h3>
+        <p id="go-desc" class="text-slate-400 text-xs">Drive safer or buy upgraded cars with increased grip levels to navigate traffic easily.</p>
+      </div>
+
+      <div class="grid grid-cols-2 gap-4">
+        <div class="bg-slate-950/80 border border-slate-900 p-4 rounded-2xl">
+          <span id="label-best-score" class="text-[9px] text-slate-400 font-extrabold uppercase tracking-widest block">Score Reached</span>
+          <span class="text-xl font-black text-white" id="summary-score">0</span>
+        </div>
+        <div class="bg-slate-950/80 border border-slate-900 p-4 rounded-2xl">
+          <span id="label-coins-gained" class="text-[9px] text-slate-400 font-extrabold uppercase tracking-widest block">Coins Earned</span>
+          <span class="text-xl font-black text-white" id="summary-coins">+0</span>
+        </div>
+      </div>
+
+      <div class="bg-slate-950/80 border border-slate-900 p-4 rounded-2xl text-left">
+        <span class="text-[9px] text-yellow-500 font-extrabold uppercase tracking-widest block">Competitive Milestone</span>
+        <span class="text-xs font-black text-white block mt-1">Leaderboards status: <span class="text-amber-400">Power Soon</span></span>
+        <p id="summary-xp-desc" class="text-[10px] text-slate-400 mt-1">Gaining scores increases rank levels and rating XP globally.</p>
+      </div>
+
+      <button onclick="navigateTo('menu')" class="w-full bg-gradient-to-r from-amber-400 to-red-500 hover:from-amber-300 hover:to-red-400 text-slate-950 font-black py-4 rounded-2xl shadow-xl transition-all">
+        Back to Garage Menu
+      </button>
+    </div>
+
+  </main>
+
+  <!-- ========================================== -->
+  <!-- FOOTER COPYRIGHT PANEL                     -->
+  <!-- ========================================== -->
+  <footer class="bg-[#050508] border-t border-slate-900 py-6 text-center text-xs text-slate-500 mt-12 z-20">
+    <div class="max-w-6xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+      <div class="
